@@ -1,0 +1,251 @@
+#!/usr/bin/env python3
+"""
+Context Engineer - Build and maintain a structured Context repository
+
+Usage:
+  /context-engineer bootstrap  - Initialize a new context repo (cold start)
+  /context-engineer ingest      - Add new content to the context repo
+  /context-engineer maintain    - Keep indexes fresh and synced
+  /context-engineer evolve      - Review and promote/demote documents
+  /context-engineer diagnose    - Health check on the repo
+
+This skill manages a three-layer architecture:
+  context/   - Confirmed knowledge (shipped, facts)
+  workspace/ - In progress (PRDs, active work)
+  drafts/   - Forming ideas (raw notes, explorations)
+
+Knowledge flows: drafts → workspace → context
+"""
+
+import os
+import sys
+import re
+from datetime import datetime, timedelta
+from pathlib import Path
+
+REPO_ROOT = Path.cwd()
+CONTEXT_DIR = REPO_ROOT / "context"
+WORKSPACE_DIR = REPO_ROOT / "workspace"
+DRAFTS_DIR = REPO_ROOT / "drafts"
+
+INDEX_FILES = {
+    "claude": "CLAUDE.md",
+    "cursor": ".cursorrules",
+    "windsurf": ".windsurfrules",
+    "generic": "CLAUDE.md"
+}
+
+def detect_tool():
+    """Detect the AI tool being used based on existing files"""
+    if (REPO_ROOT / ".claude").exists():
+        return "claude"
+    elif (REPO_ROOT / ".cursor").exists():
+        return "cursor"
+    elif (REPO_ROOT / ".windsurfrules").exists():
+        return "windsurf"
+    return "claude"  # default
+
+def get_index_filename():
+    """Get the appropriate index filename for the detected tool"""
+    return INDEX_FILES[detect_tool()]
+
+def ensure_dir_structure():
+    """Create the three-layer directory structure"""
+    for d in [CONTEXT_DIR, WORKSPACE_DIR, DRAFTS_DIR]:
+        d.mkdir(exist_ok=True)
+    # Create index files if they don't exist
+    for d in [CONTEXT_DIR, WORKSPACE_DIR, DRAFTS_DIR]:
+        idx = d / get_index_filename()
+        if not idx.exists():
+            idx.write_text(f"# {d.name}\n\nFiles in this directory will be documented here.\n")
+
+def classify_content(content):
+    """Classify content to determine where it should go"""
+    content_lower = content.lower()
+
+    # Exploration signals
+    if any(kw in content_lower for kw in ["idea", "maybe", "what if", "exploring", "thinking"]):
+        return "drafts"
+
+    # Meeting records
+    if any(kw in content_lower for kw in ["meeting", "discussed", "decided", "minutes"]):
+        return "workspace"
+
+    # Requirements
+    if any(kw in content_lower for kw in ["requirement", "need to build", "feature request", "should"]):
+        return "workspace"
+
+    # Confirmed facts
+    if any(kw in content_lower for kw in ["our product does", "this is how", "the standard", "confirmed"]):
+        return "context"
+
+    # Reference material
+    if any(kw in content_lower for kw in ["competitor", "market", "industry"]):
+        return "context"
+
+    return "drafts"  # default
+
+def bootstrap():
+    """Initialize a new context repo from scratch"""
+    print("🎯 Context Engineer - Bootstrap Mode")
+    print("=" * 50)
+    print("I'll help you set up a structured Context repository.")
+    print("Let me first detect your environment and existing files.\n")
+
+    tool = detect_tool()
+    print(f"📡 Detected tool: {tool.upper()}")
+
+    is_git_repo = (REPO_ROOT / ".git").exists()
+    has_existing = any(f.exists() for f in [CONTEXT_DIR, WORKSPACE_DIR, DRAFTS_DIR])
+
+    if has_existing:
+        print("⚠️  Existing context directories found. I'll integrate with them.")
+    else:
+        print("📁 Creating fresh directory structure...")
+        ensure_dir_structure()
+
+    print(f"\n✅ Bootstrap complete!")
+    print(f"   Created structure:")
+    print(f"   - {CONTEXT_DIR.relative_to(REPO_ROOT)}/ (confirmed knowledge)")
+    print(f"   - {WORKSPACE_DIR.relative_to(REPO_ROOT)}/ (in progress)")
+    print(f"   - {DRAFTS_DIR.relative_to(REPO_ROOT)}/ (ideas & raw notes)")
+    print(f"\n   Index file format: {get_index_filename()}")
+
+    print("\n💡 To get started, tell me about your project/product.")
+    print("   Try: /context-engineer ingest [paste your content here]")
+
+def ingest(content=None):
+    """Add new content to the context repo"""
+    if content is None:
+        print("📝 Ingest Mode - Add content to your context repo")
+        print("=" * 50)
+        print("Paste your content after the command, or provide it interactively.")
+        print("Type 'done' on a new line when finished.")
+        return
+
+    target_dir = classify_content(content)
+    print(f"📂 Classified as: {target_dir}")
+
+    # Generate filename based on content
+    lines = content.strip().split('\n')
+    first_line = lines[0].strip('# ').strip()[:50]
+    date_str = datetime.now().strftime("%Y-%m-%d")
+    filename = f"{date_str}-{first_line.replace(' ', '-').lower()[:30]}.md"
+
+    target_path = (WORKSPACE_DIR if target_dir == "workspace" else
+                   DRAFTS_DIR if target_dir == "drafts" else CONTEXT_DIR) / filename
+
+    target_path.write_text(content)
+    print(f"✅ Saved to: {target_path.relative_to(REPO_ROOT)}")
+
+    # Update index
+    update_index(target_dir)
+
+def maintain():
+    """Keep indexes fresh and synced"""
+    print("🔧 Maintain Mode - Index Health Check")
+    print("=" * 50)
+
+    for dir_path in [CONTEXT_DIR, WORKSPACE_DIR, DRAFTS_DIR]:
+        idx_file = dir_path / get_index_filename()
+        if not idx_file.exists():
+            print(f"⚠️  Missing index: {idx_file.relative_to(REPO_ROOT)}")
+            idx_file.write_text(f"# {dir_path.name}\n\n")
+            print(f"   Created index file")
+            continue
+
+        # List all markdown files
+        files = list(dir_path.glob("*.md"))
+        print(f"\n📁 {dir_path.name}/ ({len(files)} files)")
+
+        if idx_file.exists():
+            idx_content = idx_file.read_text()
+            # Simple check - just report status
+            print(f"   Index exists: {idx_file.name}")
+
+    print("\n✅ Maintenance complete")
+
+def evolve():
+    """Review and drive document lifecycle"""
+    print("🔄 Evolve Mode - Lifecycle Review")
+    print("=" * 50)
+
+    print("\n📋 Checking for documents ready to promote...")
+
+    # Check drafts for aging
+    if DRAFTS_DIR.exists():
+        drafts = list(DRAFTS_DIR.glob("*.md"))
+        if drafts:
+            print(f"\n   Found {len(drafts)} document(s) in drafts/")
+            for f in drafts[:3]:
+                print(f"   - {f.name}")
+
+    # Check workspace for completed items
+    if WORKSPACE_DIR.exists():
+        workspace = list(WORKSPACE_DIR.glob("*.md"))
+        if workspace:
+            print(f"\n   Found {len(workspace)} document(s) in workspace/")
+
+    print("\n💡 Suggestion: Review drafts older than 7 days for promotion to workspace")
+
+def diagnose():
+    """Health check on the repo"""
+    print("🏥 Diagnose Mode - Context Health Report")
+    print("=" * 50)
+
+    stats = {}
+    for name, path in [("context", CONTEXT_DIR), ("workspace", WORKSPACE_DIR), ("drafts", DRAFTS_DIR)]:
+        if path.exists():
+            files = list(path.glob("*.md"))
+            stats[name] = len(files)
+        else:
+            stats[name] = 0
+
+    print(f"\n📊 Coverage:")
+    print(f"   context/   - {stats['context']} files")
+    print(f"   workspace/ - {stats['workspace']} files")
+    print(f"   drafts/    - {stats['drafts']} files")
+
+    print(f"\n✅ Health check complete!")
+    print(f"   Total documents: {sum(stats.values())}")
+
+def update_index(target_dir):
+    """Update index file after adding content"""
+    dir_path = CONTEXT_DIR if target_dir == "context" else WORKSPACE_DIR if target_dir == "workspace" else DRAFTS_DIR
+    idx_file = dir_path / get_index_filename()
+
+    if not idx_file.exists():
+        return
+
+    files = list(dir_path.glob("*.md"))
+    lines = [f"# {dir_path.name}\n"]
+    for f in sorted(files):
+        lines.append(f"- [{f.stem}]({f.name})")
+
+    idx_file.write_text("\n".join(lines) + "\n")
+
+def main():
+    if len(sys.argv) < 2:
+        print(__doc__)
+        sys.exit(0)
+
+    command = sys.argv[1].lower()
+
+    if command == "bootstrap":
+        bootstrap()
+    elif command == "ingest":
+        content = " ".join(sys.argv[2:]) if len(sys.argv) > 2 else None
+        ingest(content)
+    elif command == "maintain":
+        maintain()
+    elif command == "evolve":
+        evolve()
+    elif command == "diagnose":
+        diagnose()
+    else:
+        print(f"Unknown command: {command}")
+        print("Available: bootstrap, ingest, maintain, evolve, diagnose")
+        sys.exit(1)
+
+if __name__ == "__main__":
+    main()

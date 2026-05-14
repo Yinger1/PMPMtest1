@@ -1,0 +1,11 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(ls -la /tmp/context-engineer/)",
+      "Read(//tmp/**)",
+      "WebFetch(domain:github.com)",
+      "Bash(ssh -T git@github.com)",
+      "Bash(ssh -vT git@github.com)"
+    ]
+  }
+}
